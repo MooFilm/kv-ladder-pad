@@ -1,11 +1,10 @@
 import React, { useEffect } from 'react';
 import { DeviceCommentsView } from './components/DeviceCommentsView.tsx';
 import { HelpModal } from './components/HelpModal.tsx';
+import { KvFunctionBar } from './components/KvFunctionBar.tsx';
 import { LadderCanvas } from './components/LadderCanvas.tsx';
 import { MnemonicEditor } from './components/MnemonicEditor.tsx';
 import { MonitorDock } from './components/MonitorDock.tsx';
-import { OperandEditorModal } from './components/OperandEditorModal.tsx';
-import { QuickSymbolPad } from './components/QuickSymbolPad.tsx';
 import { TopToolbar } from './components/TopToolbar.tsx';
 import { WorkspaceSidebar } from './components/WorkspaceSidebar.tsx';
 import { usePlcStore } from './store/usePlcStore.ts';
@@ -15,15 +14,20 @@ export const App: React.FC = () => {
     mode,
     activeView,
     simSnapshot,
-    operandModalOpen,
     helpModalOpen,
+    entryFunExpanded,
     statusToast,
     clearToast,
     tickSimulation,
     moveSelection,
-    setCellAtSelection,
+    startEntryCommand,
+    setEntryFunExpanded,
+    toggleVerticalAtSelection,
+    entryAppendToken,
+    entryBackspace,
+    nextEntrySlot,
+    commitEntry,
     clearSelectedCell,
-    setOperandModalOpen,
     undo,
     redo,
   } = usePlcStore();
@@ -44,7 +48,7 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(id);
   }, [statusToast, clearToast]);
 
-  // Hardware keyboard & iPad Smart Keyboard shortcuts
+  // Hardware keyboard & iPad Smart Keyboard direct entry shortcuts (no <input> needed)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -65,7 +69,7 @@ export const App: React.FC = () => {
         return;
       }
 
-      if (isTyping || operandModalOpen || helpModalOpen || activeView !== 'ladder') return;
+      if (isTyping || helpModalOpen || activeView !== 'ladder') return;
 
       if (e.key === 'ArrowRight') {
         e.preventDefault();
@@ -80,27 +84,51 @@ export const App: React.FC = () => {
         e.preventDefault();
         moveSelection(-1, 0);
       } else if (mode !== 'simulator') {
-        if (e.key === 'F5') {
+        if (e.key === 'F5' && e.shiftKey) {
           e.preventDefault();
-          setCellAtSelection({ kind: 'contact_no', operand: 'R000' });
-          setOperandModalOpen(true);
+          startEntryCommand('contact_no', { orBranch: true });
+        } else if (e.key === 'F6' && e.shiftKey) {
+          e.preventDefault();
+          startEntryCommand('contact_nc', { orBranch: true });
+        } else if (e.key === 'F5') {
+          e.preventDefault();
+          startEntryCommand('contact_no', { orBranch: false });
         } else if (e.key === 'F6') {
           e.preventDefault();
-          setCellAtSelection({ kind: 'contact_nc', operand: 'R001' });
-          setOperandModalOpen(true);
+          startEntryCommand('contact_nc', { orBranch: false });
         } else if (e.key === 'F7') {
           e.preventDefault();
-          setCellAtSelection({ kind: 'coil_out', operand: 'R500' });
-          setOperandModalOpen(true);
+          startEntryCommand('coil_out', { orBranch: false });
         } else if (e.key === 'F8') {
           e.preventDefault();
-          setCellAtSelection({ kind: 'hline' });
-        } else if (e.key === ' ' || e.key === 'Enter') {
+          setEntryFunExpanded(!entryFunExpanded);
+        } else if (e.key === 'F9' && e.shiftKey) {
           e.preventDefault();
-          setOperandModalOpen(true);
-        } else if (e.key === 'Delete' || e.key === 'Backspace') {
+          toggleVerticalAtSelection();
+        } else if (e.key === 'F9') {
+          e.preventDefault();
+          startEntryCommand('hline');
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          commitEntry();
+        } else if (e.key === 'Tab') {
+          e.preventDefault();
+          nextEntrySlot();
+        } else if (e.key === 'Backspace') {
+          e.preventDefault();
+          entryBackspace();
+        } else if (e.key === 'Delete') {
           e.preventDefault();
           clearSelectedCell();
+        } else if (
+          !e.ctrlKey &&
+          !e.metaKey &&
+          !e.altKey &&
+          e.key.length === 1 &&
+          /^[a-zA-Z0-9#.\-$]$/.test(e.key)
+        ) {
+          e.preventDefault();
+          entryAppendToken(e.key.toUpperCase());
         }
       }
     };
@@ -110,12 +138,17 @@ export const App: React.FC = () => {
   }, [
     mode,
     activeView,
-    operandModalOpen,
     helpModalOpen,
+    entryFunExpanded,
     moveSelection,
-    setCellAtSelection,
+    startEntryCommand,
+    setEntryFunExpanded,
+    toggleVerticalAtSelection,
+    entryAppendToken,
+    entryBackspace,
+    nextEntrySlot,
+    commitEntry,
     clearSelectedCell,
-    setOperandModalOpen,
     undo,
     redo,
   ]);
@@ -128,12 +161,12 @@ export const App: React.FC = () => {
         <WorkspaceSidebar />
 
         <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
+          {activeView === 'ladder' && <KvFunctionBar />}
           {activeView === 'ladder' && <LadderCanvas />}
           {activeView === 'mnemonic' && <MnemonicEditor />}
           {activeView === 'comments' && <DeviceCommentsView modeView="comments" />}
           {activeView === 'usage' && <DeviceCommentsView modeView="usage" />}
 
-          <QuickSymbolPad />
           <MonitorDock />
         </main>
       </div>
@@ -144,7 +177,6 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      <OperandEditorModal />
       <HelpModal />
     </div>
   );

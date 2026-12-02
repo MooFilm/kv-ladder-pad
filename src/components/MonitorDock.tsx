@@ -7,12 +7,14 @@ import {
   ChevronUp,
   Eye,
   Grid2x2,
+  Keyboard,
   ToggleRight,
 } from 'lucide-react';
 import { SAMPLE_LESSONS } from '../data/samples.ts';
 import { getTranslations } from '../i18n.ts';
 import { usePlcStore, type MonitorTab } from '../store/usePlcStore.ts';
 import { BatchMonitor } from './BatchMonitor.tsx';
+import { KvKeypadDeck } from './KvKeypadDeck.tsx';
 import { OutputPanel } from './OutputPanel.tsx';
 import { TimingChartMonitor } from './TimingChartMonitor.tsx';
 import { VirtualIoPanel } from './VirtualIoPanel.tsx';
@@ -20,6 +22,7 @@ import { WatchMonitor } from './WatchMonitor.tsx';
 
 export const MonitorDock: React.FC = () => {
   const {
+    mode,
     bottomTab,
     bottomOpen,
     setBottomTab,
@@ -33,6 +36,9 @@ export const MonitorDock: React.FC = () => {
   const activeLesson = SAMPLE_LESSONS.find((l) => l.id === activeSampleId);
 
   const tabs: { id: MonitorTab; label: string; icon: React.ReactNode; badge?: number }[] = [
+    ...(mode !== 'simulator'
+      ? [{ id: 'keypad' as const, label: t.tabKeypad, icon: <Keyboard className="w-3.5 h-3.5" /> }]
+      : []),
     { id: 'io', label: t.tabIo, icon: <ToggleRight className="w-3.5 h-3.5" /> },
     { id: 'watch', label: t.tabWatch, icon: <Eye className="w-3.5 h-3.5" /> },
     { id: 'batch', label: t.tabBatch, icon: <Grid2x2 className="w-3.5 h-3.5" /> },
@@ -90,9 +96,14 @@ export const MonitorDock: React.FC = () => {
         </button>
       </div>
 
-      {/* Active Monitor Content */}
+      {/* Active Monitor / Keypad Content */}
       {bottomOpen && (
-        <div className="max-h-[260px] overflow-y-auto ladder-scroll bg-slate-50">
+        <div
+          className={`overflow-y-auto ladder-scroll bg-slate-50 ${
+            bottomTab === 'keypad' ? 'max-h-[340px]' : 'max-h-[260px]'
+          }`}
+        >
+          {bottomTab === 'keypad' && mode !== 'simulator' && <KvKeypadDeck />}
           {bottomTab === 'io' && <VirtualIoPanel />}
           {bottomTab === 'watch' && <WatchMonitor />}
           {bottomTab === 'batch' && <BatchMonitor />}

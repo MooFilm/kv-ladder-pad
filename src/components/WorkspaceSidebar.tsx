@@ -16,8 +16,7 @@ export const WorkspaceSidebar: React.FC = () => {
     loadSample,
     language,
     mode,
-    setCellAtSelection,
-    setOperandModalOpen,
+    startEntryCommand,
     simSnapshot,
   } = usePlcStore();
 
@@ -27,49 +26,8 @@ export const WorkspaceSidebar: React.FC = () => {
 
   const handlePaletteInsert = (spec: InstructionSpec) => {
     if (mode === 'simulator') return;
-    if (spec.arity === 0) {
-      setCellAtSelection({ kind: spec.kind });
-      return;
-    }
-    const defaults: Record<string, { op1: string; op2?: string; op3?: string }> = {
-      contact_no: { op1: 'R000' },
-      contact_nc: { op1: 'R001' },
-      contact_p: { op1: 'R000' },
-      contact_f: { op1: 'R000' },
-      cmp_eq: { op1: 'DM0000', op2: '#0' },
-      cmp_ne: { op1: 'DM0000', op2: '#0' },
-      cmp_lt: { op1: 'DM0000', op2: '#10' },
-      cmp_le: { op1: 'DM0000', op2: '#10' },
-      cmp_gt: { op1: 'DM0000', op2: '#0' },
-      cmp_ge: { op1: 'C000', op2: '#5' },
-      coil_out: { op1: 'R500' },
-      coil_oub: { op1: 'R501' },
-      coil_set: { op1: 'MR000' },
-      coil_res: { op1: 'MR000' },
-      coil_difu: { op1: 'MR010' },
-      coil_difd: { op1: 'MR011' },
-      tmr: { op1: 'T000', op2: '#50' },
-      tmh: { op1: 'T001', op2: '#100' },
-      tms: { op1: 'T002', op2: '#250' },
-      cnt: { op1: 'C000', op2: '#5' },
-      mov: { op1: '#0', op2: 'DM0000' },
-      fmov: { op1: '#0', op2: 'DM0000', op3: '#4' },
-      add: { op1: 'DM0000', op2: '#1', op3: 'DM0002' },
-      sub: { op1: 'DM0000', op2: '#1', op3: 'DM0002' },
-      mul: { op1: 'DM0000', op2: '#10', op3: 'DM0002' },
-      div: { op1: 'DM0000', op2: '#2', op3: 'DM0002' },
-      inc: { op1: 'DM0000' },
-      dec: { op1: 'DM0000' },
-      cmp: { op1: 'DM0000', op2: '#10' },
-    };
-    const d = defaults[spec.kind];
-    setCellAtSelection({
-      kind: spec.kind,
-      operand: d?.op1,
-      operand2: d?.op2,
-      operand3: d?.op3,
-    });
-    setOperandModalOpen(true);
+    startEntryCommand(spec.kind, { orBranch: false });
+    if (window.innerWidth < 1024) setSidebarOpen(false);
   };
 
   return (

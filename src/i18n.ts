@@ -24,6 +24,7 @@ export interface Translations {
   samplesHeading: string;
   paletteHeading: string;
   specialHeading: string;
+  tabKeypad: string;
   tabIo: string;
   tabWatch: string;
   tabBatch: string;
@@ -90,6 +91,7 @@ const TH: Translations = {
   samplesHeading: 'บทเรียนตัวอย่าง (Samples)',
   paletteHeading: 'ชุดคำสั่ง KV (Instruction Palette)',
   specialHeading: 'รีเลย์พิเศษ CR / ข้อมูล CM',
+  tabKeypad: 'แป้นพิมพ์ KV',
   tabIo: 'แผงจำลอง I/O',
   tabWatch: 'Registration Watch',
   tabBatch: 'Batch Monitor',
@@ -156,6 +158,7 @@ const EN: Translations = {
   samplesHeading: 'Sample Lessons',
   paletteHeading: 'Instruction Palette',
   specialHeading: 'Special Relays CR / Data CM',
+  tabKeypad: 'KV Keypad',
   tabIo: 'Virtual I/O Rig',
   tabWatch: 'Registration Watch',
   tabBatch: 'Batch Monitor',

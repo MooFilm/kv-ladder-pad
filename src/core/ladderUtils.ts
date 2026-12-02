@@ -344,3 +344,90 @@ export function parseDirectInput(
     },
   };
 }
+
+/**
+ * Inserts a parallel OR contact branch directly beneath `(rowIdx, colIdx)`
+ * and automatically wires the vertical junction drop & merge lines.
+ */
+export function insertOrBranchAtCell(
+  rung: LadderRung,
+  rowIdx: number,
+  colIdx: number,
+  cell: LadderCell,
+): { rung: LadderRung; targetRow: number; targetCol: number } {
+  const safeRow = Math.max(0, Math.min(rowIdx, rung.rows.length - 1));
+  const safeCol = Math.max(0, Math.min(colIdx, OUTPUT_COL - 1));
+
+  let next = cloneRung(rung);
+  let targetRow = safeRow + 1;
+
+  if (
+    targetRow >= next.rows.length ||
+    next.rows[targetRow][safeCol].kind !== 'empty'
+  ) {
+    next = insertRowInRung(next, safeRow);
+    targetRow = safeRow + 1;
+  }
+
+  next.rows[targetRow][safeCol] = { ...cell };
+
+  if (next.verticals[safeRow]) {
+    if (safeCol > 0) {
+      next.verticals[safeRow][safeCol] = true;
+    }
+    next.verticals[safeRow][safeCol + 1] = true;
+  }
+
+  return { rung: next, targetRow, targetCol: safeCol };
+}
+
+/**
+ * Toggles a vertical branch line below `(rowIdx, colIdx)` (KV STUDIO Shift+F9).
+ * Automatically adds a branch row underneath if `rowIdx` is currently the bottom row.
+ */
+export function toggleVerticalAtCursor(
+  rung: LadderRung,
+  rowIdx: number,
+  colIdx: number,
+): LadderRung {
+  const safeRow = Math.max(0, Math.min(rowIdx, rung.rows.length - 1));
+  let next = cloneRung(rung);
+  if (safeRow >= next.rows.length - 1) {
+    next = insertRowInRung(next, safeRow);
+  }
+  const vertCol = colIdx >= OUTPUT_COL ? OUTPUT_COL : Math.max(1, colIdx + 1);
+  if (next.verticals[safeRow]) {
+    next.verticals[safeRow][vertCol] = !next.verticals[safeRow][vertCol];
+  }
+  return next;
+}
+
+/**
+ * Appends a parallel output coil/instruction beneath `rowIdx` at column 9
+ * and connects the vertical tie directly before column 9.
+ */
+export function addParallelOutputAtRung(
+  rung: LadderRung,
+  rowIdx: number,
+  cell: LadderCell,
+): { rung: LadderRung; targetRow: number } {
+  const safeRow = Math.max(0, Math.min(rowIdx, rung.rows.length - 1));
+  let next = cloneRung(rung);
+  const targetRow = safeRow + 1;
+
+  const canReuseNextRow =
+    targetRow < next.rows.length &&
+    next.rows[targetRow][OUTPUT_COL].kind === 'empty' &&
+    next.rows[targetRow].slice(0, OUTPUT_COL).every((c) => c.kind === 'empty');
+
+  if (!canReuseNextRow) {
+    next = insertRowInRung(next, safeRow);
+  }
+
+  next.rows[targetRow][OUTPUT_COL] = { ...cell };
+  if (next.verticals[safeRow]) {
+    next.verticals[safeRow][OUTPUT_COL] = true;
+  }
+
+  return { rung: next, targetRow };
+}

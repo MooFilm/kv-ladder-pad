@@ -58,7 +58,7 @@ export const OutputPanel: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => {
-                    selectCell(d.rungIndex!, d.row ?? 0, d.col ?? 0, false);
+                    selectCell(d.rungIndex!, d.row ?? 0, d.col ?? 0);
                     setActiveView('ladder');
                   }}
                   className="shrink-0 px-2 py-1 rounded bg-white border border-current/25 font-plc text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"

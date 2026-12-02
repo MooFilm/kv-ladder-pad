@@ -35,7 +35,7 @@ export const LadderCellSvg: React.FC<LadderCellSvgProps> = ({
   isForced,
   forcedValue,
 }) => {
-  const wireIdle = '#64748b';
+  const wireIdle = '#334155';
   const wireHot = '#009944';
   const coilHot = '#d97706';
 
@@ -61,7 +61,7 @@ export const LadderCellSvg: React.FC<LadderCellSvgProps> = ({
     switch (cell.kind) {
       case 'hline':
         return (
-          <svg viewBox="0 0 100 44" className="w-full h-11">
+          <svg viewBox="0 0 100 44" className="w-full h-9">
             <line
               x1="0"
               y1="22"
@@ -78,7 +78,7 @@ export const LadderCellSvg: React.FC<LadderCellSvgProps> = ({
       case 'contact_p':
       case 'contact_f':
         return (
-          <svg viewBox="0 0 100 44" className="w-full h-11">
+          <svg viewBox="0 0 100 44" className="w-full h-9">
             {isSim && cellActive && (
               <rect x="33" y="10" width="34" height="24" rx="4" fill="#10b981" fillOpacity="0.16" />
             )}
@@ -106,7 +106,7 @@ export const LadderCellSvg: React.FC<LadderCellSvgProps> = ({
       case 'mef':
       case 'inv':
         return (
-          <svg viewBox="0 0 100 44" className="w-full h-11">
+          <svg viewBox="0 0 100 44" className="w-full h-9">
             <line x1="0" y1="22" x2="40" y2="22" stroke={leftColor} strokeWidth={isSim && leftHot ? 3 : 2.2} />
             <line x1="60" y1="22" x2="100" y2="22" stroke={activeColor} strokeWidth={isSim && cellActive ? 3 : 2.2} />
             <rect x="38" y="10" width="24" height="24" rx="4" fill="#ffffff" stroke={activeColor} strokeWidth="2" />
@@ -124,7 +124,7 @@ export const LadderCellSvg: React.FC<LadderCellSvgProps> = ({
       case 'cmp_ge': {
         const sym = cell.kind === 'cmp_eq' ? '=' : cell.kind === 'cmp_ne' ? '<>' : cell.kind === 'cmp_lt' ? '<' : cell.kind === 'cmp_le' ? '<=' : cell.kind === 'cmp_gt' ? '>' : '>=';
         return (
-          <svg viewBox="0 0 100 44" className="w-full h-11">
+          <svg viewBox="0 0 100 44" className="w-full h-9">
             <line x1="0" y1="22" x2="14" y2="22" stroke={leftColor} strokeWidth="2.4" />
             <line x1="86" y1="22" x2="100" y2="22" stroke={activeColor} strokeWidth="2.4" />
             <rect
@@ -164,7 +164,7 @@ export const LadderCellSvg: React.FC<LadderCellSvgProps> = ({
                   ? '↓'
                   : '';
         return (
-          <svg viewBox="0 0 100 44" className="w-full h-11">
+          <svg viewBox="0 0 100 44" className="w-full h-9">
             {isSim && cellActive && (
               <circle cx="50" cy="22" r="16" fill="#f59e0b" fillOpacity="0.2" />
             )}
@@ -190,7 +190,7 @@ export const LadderCellSvg: React.FC<LadderCellSvgProps> = ({
         const argsStr = [op1, op2, op3].filter(Boolean).join(' ');
         const isLit = isSim && (cellActive || timerState?.bit || counterState?.bit);
         return (
-          <svg viewBox="0 0 100 44" className="w-full h-11">
+          <svg viewBox="0 0 100 44" className="w-full h-9">
             <line x1="0" y1="22" x2="8" y2="22" stroke={leftColor} strokeWidth="2.4" />
             <line x1="92" y1="22" x2="100" y2="22" stroke={isLit ? coilHot : wireIdle} strokeWidth="2.4" />
             <rect

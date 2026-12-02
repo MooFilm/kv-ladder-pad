@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type {
+  CellKind,
   CompileResult,
   IoSwitchConfig,
   LadderCell,
@@ -11,29 +12,43 @@ import type {
   SimSnapshot,
   TimingTraceSample,
 } from '../core/types.ts';
+import {
+  getInstructionSpec,
+  isOutputCellKind,
+  isReadOnlySystemDevice,
+  parseOperand,
+} from '../core/devices.ts';
 import { compileProgram } from '../core/compiler.ts';
 import {
+  addParallelOutputAtRung,
   cloneRung,
   createEmptyCell,
   createEmptyRung,
+  insertOrBranchAtCell,
   insertRowInRung,
   OUTPUT_COL,
+  parseDirectInput,
   removeRowFromRung,
   RUNG_COLS,
   setCellInRung,
+  toggleVerticalAtCursor,
 } from '../core/ladderUtils.ts';
 import { ladderToMnemonic, mnemonicToLadder } from '../core/mnemonic.ts';
 import { PlcSimulator } from '../core/simulator.ts';
 import { cloneProgram, SAMPLE_LESSONS } from '../data/samples.ts';
 
 export type WorkspaceView = 'ladder' | 'mnemonic' | 'comments' | 'usage';
-export type MonitorTab = 'io' | 'watch' | 'batch' | 'chart' | 'output' | 'guide';
+export type MonitorTab = 'keypad' | 'io' | 'watch' | 'batch' | 'chart' | 'output' | 'guide';
 
 const STORAGE_KEY = 'kv_ladder_pad_v1';
 const MAX_HISTORY = 40;
 const MAX_CHART_POINTS = 160;
 
 const simulator = new PlcSimulator();
+
+const FULL_DEVICE_MACROS = new Set(['CR2002', 'CR2005', 'CR2006']);
+const FAST_PREFIX_MACROS = new Set(['R00', 'R50', 'MR00', 'T00', 'C00', 'DM00']);
+const PURE_DEVICE_PREFIXES = new Set(['R', 'MR', 'LR', 'CR', 'T', 'C', 'DM', 'EM', 'CM', '#']);
 
 interface PersistedState {
   program: LadderProgram;
@@ -108,6 +123,70 @@ export interface CellSelection {
   col: number;
 }
 
+function defaultSecondaryOps(kind: Exclude<CellKind, 'empty'>): {
+  op2: string;
+  op3: string;
+} {
+  switch (kind) {
+    case 'tmr':
+      return { op2: '#50', op3: '' };
+    case 'tmh':
+      return { op2: '#100', op3: '' };
+    case 'tms':
+      return { op2: '#250', op3: '' };
+    case 'cnt':
+      return { op2: '#5', op3: '' };
+    case 'cmp_eq':
+    case 'cmp_ne':
+    case 'cmp_lt':
+    case 'cmp_le':
+    case 'cmp_gt':
+    case 'cmp_ge':
+    case 'cmp':
+      return { op2: '#0', op3: '' };
+    case 'mov':
+      return { op2: 'DM0000', op3: '' };
+    case 'fmov':
+      return { op2: 'DM0000', op3: '#4' };
+    case 'add':
+    case 'sub':
+    case 'mul':
+    case 'div':
+      return { op2: '#1', op3: 'DM0000' };
+    default:
+      return { op2: '', op3: '' };
+  }
+}
+
+function deriveEntryFromCell(
+  program: LadderProgram,
+  sel: CellSelection,
+): {
+  entryKind: Exclude<CellKind, 'empty'>;
+  entryOp1: string;
+  entryOp2: string;
+  entryOp3: string;
+  entryOneShot: boolean;
+} {
+  const cell = program.rungs[sel.rungIndex]?.rows[sel.row]?.[sel.col];
+  if (cell && cell.kind !== 'empty' && cell.kind !== 'hline') {
+    return {
+      entryKind: cell.kind,
+      entryOp1: cell.operand ?? '',
+      entryOp2: cell.operand2 ?? '',
+      entryOp3: cell.operand3 ?? '',
+      entryOneShot: Boolean(cell.oneShot),
+    };
+  }
+  return {
+    entryKind: sel.col === OUTPUT_COL ? 'coil_out' : 'contact_no',
+    entryOp1: '',
+    entryOp2: '',
+    entryOp3: '',
+    entryOneShot: false,
+  };
+}
+
 interface PlcStoreState {
   program: LadderProgram;
   activeSampleId: string;
@@ -119,9 +198,7 @@ interface PlcStoreState {
   bottomTab: MonitorTab;
   bottomOpen: boolean;
   sidebarOpen: boolean;
-  operandModalOpen: boolean;
   helpModalOpen: boolean;
-  quickSymbolOpen: boolean;
   dirtySinceConvert: boolean;
   compileResult: CompileResult;
   simSnapshot: SimSnapshot;
@@ -135,6 +212,17 @@ interface PlcStoreState {
   mnemonicErrors: string[];
   statusToast: string | null;
 
+  // Live KV Entry Console Draft (zero OS keyboard needed on iPad)
+  entryKind: Exclude<CellKind, 'empty'>;
+  entryOrBranch: boolean;
+  entryOp1: string;
+  entryOp2: string;
+  entryOp3: string;
+  entryOneShot: boolean;
+  entryActiveSlot: 1 | 2 | 3;
+  entryError: string | null;
+  entryFunExpanded: boolean;
+
   // Navigation & UI
   setLanguage: (lang: Language) => void;
   setZeroSuppress: (val: boolean) => void;
@@ -142,12 +230,28 @@ interface PlcStoreState {
   setBottomTab: (tab: MonitorTab) => void;
   setBottomOpen: (open: boolean) => void;
   setSidebarOpen: (open: boolean) => void;
-  setOperandModalOpen: (open: boolean) => void;
   setHelpModalOpen: (open: boolean) => void;
-  setQuickSymbolOpen: (open: boolean) => void;
-  selectCell: (rungIndex: number, row: number, col: number, openModal?: boolean) => void;
+  selectCell: (rungIndex: number, row: number, col: number) => void;
   moveSelection: (dr: number, dc: number) => void;
   clearToast: () => void;
+
+  // Live KV Entry Console Actions
+  syncEntryFromSelection: () => void;
+  startEntryCommand: (
+    kind: Exclude<CellKind, 'empty'>,
+    options?: { orBranch?: boolean },
+  ) => void;
+  setEntryActiveSlot: (slot: 1 | 2 | 3) => void;
+  nextEntrySlot: () => void;
+  toggleEntryOrBranch: () => void;
+  toggleEntryOneShot: () => void;
+  setEntryFunExpanded: (open: boolean) => void;
+  entryAppendToken: (token: string) => void;
+  entrySetSlotValue: (val: string) => void;
+  entryBackspace: () => void;
+  entryClearSlot: () => void;
+  commitEntry: () => boolean;
+  toggleVerticalAtSelection: () => void;
 
   // Program / Ladder editing
   setPlcModel: (model: PlcModelId) => void;
@@ -195,6 +299,7 @@ interface PlcStoreState {
 const initial = loadInitialPersistedState();
 const initialCompile = compileProgram(initial.program);
 const initialSimSnapshot = simulator.stepScan(initial.program, 0);
+const initialEntry = deriveEntryFromCell(initial.program, { rungIndex: 0, row: 0, col: 0 });
 
 function commitProgramMutation(
   state: PlcStoreState,
@@ -236,12 +341,10 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
   zeroSuppress: initial.zeroSuppress,
   selection: { rungIndex: 0, row: 0, col: 0 },
   activeView: 'ladder',
-  bottomTab: 'io',
+  bottomTab: 'keypad',
   bottomOpen: true,
   sidebarOpen: true,
-  operandModalOpen: false,
   helpModalOpen: false,
-  quickSymbolOpen: false,
   dirtySinceConvert: false,
   compileResult: initialCompile,
   simSnapshot: initialSimSnapshot,
@@ -254,6 +357,16 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
   mnemonicDraft: ladderToMnemonic(initial.program.rungs),
   mnemonicErrors: [],
   statusToast: null,
+
+  entryKind: initialEntry.entryKind,
+  entryOrBranch: false,
+  entryOp1: initialEntry.entryOp1,
+  entryOp2: initialEntry.entryOp2,
+  entryOp3: initialEntry.entryOp3,
+  entryOneShot: initialEntry.entryOneShot,
+  entryActiveSlot: 1,
+  entryError: null,
+  entryFunExpanded: false,
 
   setLanguage: (language) => {
     set({ language });
@@ -277,20 +390,23 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
   setBottomTab: (bottomTab) => set({ bottomTab, bottomOpen: true }),
   setBottomOpen: (bottomOpen) => set({ bottomOpen }),
   setSidebarOpen: (sidebarOpen) => set({ sidebarOpen }),
-  setOperandModalOpen: (operandModalOpen) => set({ operandModalOpen }),
   setHelpModalOpen: (helpModalOpen) => set({ helpModalOpen }),
-  setQuickSymbolOpen: (quickSymbolOpen) => set({ quickSymbolOpen }),
   clearToast: () => set({ statusToast: null }),
 
-  selectCell: (rungIndex, row, col, openModal = false) => {
+  selectCell: (rungIndex, row, col) => {
     const { program } = get();
     const safeRung = Math.max(0, Math.min(rungIndex, program.rungs.length - 1));
     const maxRow = program.rungs[safeRung].rows.length - 1;
     const safeRow = Math.max(0, Math.min(row, maxRow));
     const safeCol = Math.max(0, Math.min(col, OUTPUT_COL));
+    const nextSel = { rungIndex: safeRung, row: safeRow, col: safeCol };
+    const derived = deriveEntryFromCell(program, nextSel);
     set({
-      selection: { rungIndex: safeRung, row: safeRow, col: safeCol },
-      operandModalOpen: openModal,
+      selection: nextSel,
+      ...derived,
+      entryOrBranch: false,
+      entryActiveSlot: 1,
+      entryError: null,
     });
   },
 
@@ -320,7 +436,346 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
     }
 
     row = Math.max(0, Math.min(row, program.rungs[rungIndex].rows.length - 1));
-    set({ selection: { rungIndex, row, col } });
+    const nextSel = { rungIndex, row, col };
+    const derived = deriveEntryFromCell(program, nextSel);
+    set({
+      selection: nextSel,
+      ...derived,
+      entryOrBranch: false,
+      entryActiveSlot: 1,
+      entryError: null,
+    });
+  },
+
+  syncEntryFromSelection: () => {
+    const { program, selection } = get();
+    const derived = deriveEntryFromCell(program, selection);
+    set({
+      ...derived,
+      entryOrBranch: false,
+      entryActiveSlot: 1,
+      entryError: null,
+    });
+  },
+
+  startEntryCommand: (kind, options) => {
+    const st = get();
+    if (st.mode === 'simulator') return;
+    const spec = getInstructionSpec(kind);
+    if (!spec) return;
+
+    if (spec.arity === 0) {
+      // Immediate placement for 0-operand wires/instructions (HLINE, MEP, MEF, INV, MC, MCR, END)
+      const nextProgram = cloneProgram(st.program);
+      const rung = nextProgram.rungs[st.selection.rungIndex];
+      if (!rung) return;
+      nextProgram.rungs[st.selection.rungIndex] = setCellInRung(
+        rung,
+        st.selection.row,
+        st.selection.col,
+        { kind },
+      );
+
+      let nextSel = st.selection;
+      if (isOutputCellKind(kind)) {
+        const nextRungIdx = st.selection.rungIndex + 1;
+        if (nextRungIdx < nextProgram.rungs.length) {
+          nextSel = { rungIndex: nextRungIdx, row: 0, col: 0 };
+        }
+      } else {
+        nextSel = {
+          rungIndex: st.selection.rungIndex,
+          row: st.selection.row,
+          col: Math.min(st.selection.col + 1, OUTPUT_COL),
+        };
+      }
+
+      const derived = deriveEntryFromCell(nextProgram, nextSel);
+      set({
+        ...commitProgramMutation(st, nextProgram),
+        selection: nextSel,
+        ...derived,
+        entryOrBranch: false,
+        entryActiveSlot: 1,
+        entryError: null,
+        entryFunExpanded: false,
+        bottomTab: 'keypad',
+        bottomOpen: true,
+      });
+      return;
+    }
+
+    const sec = defaultSecondaryOps(kind);
+    set({
+      entryKind: kind,
+      entryOrBranch: Boolean(options?.orBranch),
+      entryOp1: '',
+      entryOp2: sec.op2,
+      entryOp3: sec.op3,
+      entryOneShot: false,
+      entryActiveSlot: 1,
+      entryError: null,
+      entryFunExpanded: false,
+      bottomTab: 'keypad',
+      bottomOpen: true,
+    });
+  },
+
+  setEntryActiveSlot: (entryActiveSlot) => set({ entryActiveSlot, entryError: null }),
+
+  nextEntrySlot: () => {
+    const st = get();
+    const arity = getInstructionSpec(st.entryKind)?.arity ?? 1;
+    if (arity <= 1) return;
+    const next = (st.entryActiveSlot % arity) + 1;
+    set({ entryActiveSlot: next as 1 | 2 | 3, entryError: null });
+  },
+
+  toggleEntryOrBranch: () =>
+    set((s) => ({ entryOrBranch: !s.entryOrBranch, entryError: null })),
+
+  toggleEntryOneShot: () =>
+    set((s) => ({ entryOneShot: !s.entryOneShot, entryError: null })),
+
+  setEntryFunExpanded: (entryFunExpanded) =>
+    set({ entryFunExpanded, bottomTab: 'keypad', bottomOpen: true }),
+
+  entryAppendToken: (token) => {
+    const st = get();
+    const up = token.toUpperCase();
+    const cur =
+      st.entryActiveSlot === 1
+        ? st.entryOp1
+        : st.entryActiveSlot === 2
+          ? st.entryOp2
+          : st.entryOp3;
+
+    let next = cur;
+    if (FULL_DEVICE_MACROS.has(up) || FAST_PREFIX_MACROS.has(up)) {
+      next = up;
+    } else if (PURE_DEVICE_PREFIXES.has(up)) {
+      const suffix = cur.replace(/^[A-Z#$]+/, '');
+      next = `${up}${suffix}`;
+    } else if (up === '.') {
+      if (!cur.includes('.') && cur.length > 0) {
+        next = `${cur}.`;
+      }
+    } else if (up === '-') {
+      if (cur === '' || cur === '#') {
+        next = `${cur}-`;
+      }
+    } else {
+      next = `${cur}${up}`;
+    }
+
+    set({
+      entryError: null,
+      ...(st.entryActiveSlot === 1
+        ? { entryOp1: next }
+        : st.entryActiveSlot === 2
+          ? { entryOp2: next }
+          : { entryOp3: next }),
+    });
+  },
+
+  entrySetSlotValue: (val) => {
+    const st = get();
+    const norm = val.trim().toUpperCase();
+    set({
+      entryError: null,
+      ...(st.entryActiveSlot === 1
+        ? { entryOp1: norm }
+        : st.entryActiveSlot === 2
+          ? { entryOp2: norm }
+          : { entryOp3: norm }),
+    });
+  },
+
+  entryBackspace: () => {
+    const st = get();
+    if (st.entryActiveSlot === 1) {
+      set({ entryOp1: st.entryOp1.slice(0, -1), entryError: null });
+    } else if (st.entryActiveSlot === 2) {
+      set({ entryOp2: st.entryOp2.slice(0, -1), entryError: null });
+    } else {
+      set({ entryOp3: st.entryOp3.slice(0, -1), entryError: null });
+    }
+  },
+
+  entryClearSlot: () => {
+    const st = get();
+    set({
+      entryError: null,
+      ...(st.entryActiveSlot === 1
+        ? { entryOp1: '' }
+        : st.entryActiveSlot === 2
+          ? { entryOp2: '' }
+          : { entryOp3: '' }),
+    });
+  },
+
+  commitEntry: () => {
+    const st = get();
+    if (st.mode === 'simulator') return false;
+    const spec = getInstructionSpec(st.entryKind);
+    if (!spec) return false;
+
+    if (spec.arity >= 1 && !st.entryOp1.trim()) {
+      set({
+        entryActiveSlot: 1,
+        entryError:
+          st.language === 'th' ? 'กรุณากรอกแอดเดรสช่องที่ 1' : 'Please enter Operand 1',
+      });
+      return false;
+    }
+    if (spec.arity >= 2 && !st.entryOp2.trim()) {
+      set({
+        entryActiveSlot: 2,
+        entryError:
+          st.language === 'th' ? 'กรุณากรอกค่าช่องที่ 2' : 'Please enter Operand 2',
+      });
+      return false;
+    }
+    if (spec.arity >= 3 && !st.entryOp3.trim()) {
+      set({
+        entryActiveSlot: 3,
+        entryError:
+          st.language === 'th' ? 'กรุณากรอกแอดเดรสช่องที่ 3' : 'Please enter Operand 3',
+      });
+      return false;
+    }
+
+    const command = [
+      `${st.entryOneShot && spec.supportsOneShot ? '@' : ''}${spec.mnemonic}`,
+      spec.arity >= 1 ? st.entryOp1.trim() : '',
+      spec.arity >= 2 ? st.entryOp2.trim() : '',
+      spec.arity >= 3 ? st.entryOp3.trim() : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const parsed = parseDirectInput(command, st.program.plcModel);
+    if (!parsed.ok || !parsed.cell) {
+      set({ entryError: parsed.error ?? 'Invalid instruction syntax' });
+      return false;
+    }
+
+    for (const op of [parsed.cell.operand, parsed.cell.operand2, parsed.cell.operand3]) {
+      if (!op) continue;
+      const p = parseOperand(op, { allowBareNumber: true, plcModel: st.program.plcModel });
+      if (!p.valid) {
+        set({ entryError: p.errorReason ?? `Invalid address "${op}"` });
+        return false;
+      }
+    }
+
+    // Immediate guard against driving read-only system bits (CR2002..CR2012, CM*)
+    if (
+      (parsed.cell.kind === 'coil_out' ||
+        parsed.cell.kind === 'coil_oub' ||
+        parsed.cell.kind === 'coil_set' ||
+        parsed.cell.kind === 'coil_res' ||
+        parsed.cell.kind === 'coil_difu' ||
+        parsed.cell.kind === 'coil_difd') &&
+      isReadOnlySystemDevice(parsed.cell.operand)
+    ) {
+      set({
+        entryError:
+          st.language === 'th'
+            ? `${parsed.cell.operand} เป็นรีเลย์ระบบอ่านอย่างเดียว (ห้ามใช้เป็น Coil)`
+            : `${parsed.cell.operand} is read-only and cannot be driven as an output coil`,
+      });
+      return false;
+    }
+
+    const nextProgram = cloneProgram(st.program);
+    const rungIdx = st.selection.rungIndex;
+    const rung = nextProgram.rungs[rungIdx];
+    if (!rung) return false;
+
+    let nextSel: CellSelection;
+
+    if (st.entryOrBranch && !isOutputCellKind(parsed.cell.kind)) {
+      const branched = insertOrBranchAtCell(
+        rung,
+        st.selection.row,
+        st.selection.col,
+        parsed.cell,
+      );
+      nextProgram.rungs[rungIdx] = branched.rung;
+      nextSel = {
+        rungIndex: rungIdx,
+        row: branched.targetRow,
+        col: Math.min(branched.targetCol + 1, OUTPUT_COL - 1),
+      };
+    } else if (st.entryOrBranch && isOutputCellKind(parsed.cell.kind)) {
+      const parallelOut = addParallelOutputAtRung(
+        rung,
+        st.selection.row,
+        parsed.cell,
+      );
+      nextProgram.rungs[rungIdx] = parallelOut.rung;
+      nextSel = {
+        rungIndex: rungIdx,
+        row: parallelOut.targetRow,
+        col: OUTPUT_COL,
+      };
+    } else if (isOutputCellKind(parsed.cell.kind)) {
+      nextProgram.rungs[rungIdx] = setCellInRung(
+        rung,
+        st.selection.row,
+        OUTPUT_COL,
+        parsed.cell,
+      );
+      const nextRungIdx = rungIdx + 1;
+      const nextRung = nextProgram.rungs[nextRungIdx];
+      const nextIsEnd = nextRung?.rows[0]?.[OUTPUT_COL]?.kind === 'end';
+      if (!nextRung || nextIsEnd) {
+        nextProgram.rungs.splice(nextRungIdx, 0, createEmptyRung());
+      }
+      nextSel = { rungIndex: nextRungIdx, row: 0, col: 0 };
+    } else {
+      nextProgram.rungs[rungIdx] = setCellInRung(
+        rung,
+        st.selection.row,
+        st.selection.col,
+        parsed.cell,
+      );
+      nextSel = {
+        rungIndex: rungIdx,
+        row: st.selection.row,
+        col: Math.min(st.selection.col + 1, OUTPUT_COL),
+      };
+    }
+
+    set({
+      ...commitProgramMutation(st, nextProgram),
+      selection: nextSel,
+      entryKind: nextSel.col === OUTPUT_COL ? 'coil_out' : 'contact_no',
+      entryOrBranch: false,
+      entryOp1: '',
+      entryOp2: '',
+      entryOp3: '',
+      entryOneShot: false,
+      entryActiveSlot: 1,
+      entryError: null,
+      entryFunExpanded: false,
+    });
+    return true;
+  },
+
+  toggleVerticalAtSelection: () => {
+    const st = get();
+    if (st.mode === 'simulator') return;
+    const nextProgram = cloneProgram(st.program);
+    const rung = nextProgram.rungs[st.selection.rungIndex];
+    if (!rung) return;
+    nextProgram.rungs[st.selection.rungIndex] = toggleVerticalAtCursor(
+      rung,
+      st.selection.row,
+      st.selection.col,
+    );
+    set(commitProgramMutation(st, nextProgram));
   },
 
   setPlcModel: (plcModel) => {
@@ -336,10 +791,16 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
     simulator.resetMemory(false);
     const compileResult = compileProgram(nextProgram);
     const simSnapshot = simulator.stepScan(nextProgram, 0);
+    const nextSel = { rungIndex: 0, row: 0, col: 0 };
+    const derived = deriveEntryFromCell(nextProgram, nextSel);
     set({
       program: nextProgram,
       activeSampleId: sample.id,
-      selection: { rungIndex: 0, row: 0, col: 0 },
+      selection: nextSel,
+      ...derived,
+      entryOrBranch: false,
+      entryActiveSlot: 1,
+      entryError: null,
       compileResult,
       dirtySinceConvert: false,
       simSnapshot,
@@ -364,7 +825,17 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
         { address: 'R002', mode: 'SW', labelTh: 'Switch R002', labelEn: 'Switch R002' },
         { address: 'R003', mode: 'SW', labelTh: 'Switch R003', labelEn: 'Switch R003' },
       ],
-      rungs: [createEmptyRung(undefined, 'Rung 1'), { ...createEmptyRung(undefined, 'END'), rows: [Array.from({ length: RUNG_COLS }, (_, c) => (c === 9 ? { kind: 'end' } : createEmptyCell()))] }],
+      rungs: [
+        createEmptyRung(undefined, 'Rung 1'),
+        {
+          ...createEmptyRung(undefined, 'END'),
+          rows: [
+            Array.from({ length: RUNG_COLS }, (_, c) =>
+              c === 9 ? { kind: 'end' } : createEmptyCell(),
+            ),
+          ],
+        },
+      ],
     };
     simulator.resetMemory(false);
     const compileResult = compileProgram(nextProgram);
@@ -372,6 +843,15 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
       program: nextProgram,
       activeSampleId: 'custom',
       selection: { rungIndex: 0, row: 0, col: 0 },
+      entryKind: 'contact_no',
+      entryOrBranch: false,
+      entryOp1: '',
+      entryOp2: '',
+      entryOp3: '',
+      entryOneShot: false,
+      entryActiveSlot: 1,
+      entryError: null,
+      entryFunExpanded: false,
       compileResult,
       dirtySinceConvert: false,
       simSnapshot: simulator.stepScan(nextProgram, 0),
@@ -391,10 +871,16 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
       }
       simulator.resetMemory(false);
       const compileResult = compileProgram(parsed);
+      const nextSel = { rungIndex: 0, row: 0, col: 0 };
+      const derived = deriveEntryFromCell(parsed, nextSel);
       set({
         program: parsed,
         activeSampleId: 'custom',
-        selection: { rungIndex: 0, row: 0, col: 0 },
+        selection: nextSel,
+        ...derived,
+        entryOrBranch: false,
+        entryActiveSlot: 1,
+        entryError: null,
         compileResult,
         dirtySinceConvert: false,
         simSnapshot: simulator.stepScan(parsed, 0),
@@ -428,6 +914,15 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
   clearSelectedCell: () => {
     const { selection, setCell } = get();
     setCell(selection.rungIndex, selection.row, selection.col, createEmptyCell());
+    set({
+      entryKind: selection.col === OUTPUT_COL ? 'coil_out' : 'contact_no',
+      entryOp1: '',
+      entryOp2: '',
+      entryOp3: '',
+      entryOneShot: false,
+      entryOrBranch: false,
+      entryError: null,
+    });
   },
 
   toggleVerticalLink: (rungIndex, rowIndex, colIndex) => {
@@ -454,6 +949,12 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
     set({
       ...commitProgramMutation(st, nextProgram),
       selection: { rungIndex: insertAt, row: 0, col: 0 },
+      entryKind: 'contact_no',
+      entryOp1: '',
+      entryOp2: '',
+      entryOp3: '',
+      entryOrBranch: false,
+      entryError: null,
     });
   },
 
@@ -463,9 +964,14 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
     const nextProgram = cloneProgram(st.program);
     nextProgram.rungs.splice(rungIndex, 1);
     const nextSelRung = Math.max(0, Math.min(rungIndex, nextProgram.rungs.length - 1));
+    const nextSel = { rungIndex: nextSelRung, row: 0, col: 0 };
+    const derived = deriveEntryFromCell(nextProgram, nextSel);
     set({
       ...commitProgramMutation(st, nextProgram),
-      selection: { rungIndex: nextSelRung, row: 0, col: 0 },
+      selection: nextSel,
+      ...derived,
+      entryOrBranch: false,
+      entryError: null,
     });
   },
 
@@ -488,6 +994,12 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
     set({
       ...commitProgramMutation(st, nextProgram),
       selection: { rungIndex, row: rowIdx + 1, col: 0 },
+      entryKind: 'contact_no',
+      entryOp1: '',
+      entryOp2: '',
+      entryOp3: '',
+      entryOrBranch: false,
+      entryError: null,
     });
   },
 
@@ -577,13 +1089,18 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
       rungs: res.rungs,
     };
     const compileResult = compileProgram(nextProgram);
+    const nextSel = { rungIndex: 0, row: 0, col: 0 };
+    const derived = deriveEntryFromCell(nextProgram, nextSel);
     set({
       ...commitProgramMutation(st, nextProgram),
       compileResult,
       dirtySinceConvert: false,
       mnemonicErrors: res.warnings,
       activeView: 'ladder',
-      selection: { rungIndex: 0, row: 0, col: 0 },
+      selection: nextSel,
+      ...derived,
+      entryOrBranch: false,
+      entryError: null,
     });
     return true;
   },
@@ -631,13 +1148,16 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
         compileResult,
         dirtySinceConvert: false,
         simSnapshot: snap,
-        operandModalOpen: false,
+        bottomTab: nextMode === 'simulator' ? 'io' : 'keypad',
+        bottomOpen: true,
       });
     } else {
       simulator.setRunState('PROG');
       set({
         mode: 'edit',
         simSnapshot: simulator.stepScan(st.program, 0),
+        bottomTab: 'keypad',
+        bottomOpen: true,
       });
     }
   },

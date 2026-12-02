@@ -76,7 +76,7 @@ export const DeviceCommentsView: React.FC<DeviceCommentsViewProps> = ({ modeView
                             key={idx}
                             type="button"
                             onClick={() => {
-                              selectCell(u.rungIndex, u.row, u.col, false);
+                              selectCell(u.rungIndex, u.row, u.col);
                               setActiveView('ladder');
                             }}
                             className={`px-2 py-0.5 rounded-md font-plc text-[11px] font-semibold inline-flex items-center gap-1 border cursor-pointer ${
