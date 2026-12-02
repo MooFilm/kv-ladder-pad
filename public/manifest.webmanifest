@@ -1,0 +1,19 @@
+{
+  "name": "KV Ladder Pad",
+  "short_name": "KV Ladder",
+  "description": "Clean-room Keyence KV-series PLC ladder logic editor and simulator for iPad and Desktop.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F0F2F5",
+  "theme_color": "#00449E",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
