@@ -4,6 +4,7 @@ import {
   Download,
   FilePlus2,
   FolderOpen,
+  GraduationCap,
   HelpCircle,
   PanelLeft,
   Play,
@@ -54,6 +55,7 @@ export const TopToolbar: React.FC = () => {
     setHelpModalOpen,
     setPlcModel,
     newBlankProject,
+    startGuidedPractice,
     importProgramJson,
     convertProgram,
     setOperatingMode,
@@ -265,6 +267,15 @@ export const TopToolbar: React.FC = () => {
                     ? ' *'
                     : ''}
             </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => startGuidedPractice()}
+            className="h-8 px-2.5 inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 text-[#00449E] hover:bg-blue-100 text-xs font-bold cursor-pointer"
+          >
+            <GraduationCap className="w-3.5 h-3.5" />
+            <span>{language === 'th' ? 'ฝึกเขียนตาม' : 'Practice'}</span>
           </button>
         </div>
 

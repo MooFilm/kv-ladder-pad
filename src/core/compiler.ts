@@ -13,6 +13,7 @@ import {
   getInstructionSpec,
   isOutputCellKind,
   isReadOnlySystemDevice,
+  isUnassignedOperand,
   isValidBitOperand,
   isValidWordDestination,
   isValidWordOrConstOperand,
@@ -95,6 +96,31 @@ function validateCellOperands(
     );
   }
 
+  const pushUnassigned = () => {
+    pushError(
+      'E_UNASSIGNED_OPERAND',
+      'diag.unassignedOperand',
+      `Unassigned address (???) on ${spec.mnemonic} — tap cell to assign a device`,
+    );
+  };
+
+  if (
+    (spec.arity >= 1 && (!cell.operand || isUnassignedOperand(cell.operand))) ||
+    (spec.arity >= 2 && (!cell.operand2 || isUnassignedOperand(cell.operand2))) ||
+    (spec.arity >= 3 && (!cell.operand3 || isUnassignedOperand(cell.operand3)))
+  ) {
+    pushUnassigned();
+    // Skip duplicate invalid-operand errors for unassigned placeholders
+    if (
+      (spec.arity === 1 && (!cell.operand || isUnassignedOperand(cell.operand))) ||
+      (spec.arity === 2 &&
+        (!cell.operand || isUnassignedOperand(cell.operand)) &&
+        (!cell.operand2 || isUnassignedOperand(cell.operand2)))
+    ) {
+      return;
+    }
+  }
+
   // 1-operand bit contacts & coils
   if (
     cell.kind === 'contact_no' ||
@@ -102,7 +128,7 @@ function validateCellOperands(
     cell.kind === 'contact_p' ||
     cell.kind === 'contact_f'
   ) {
-    if (!cell.operand || !isValidBitOperand(cell.operand, plcModel)) {
+    if (cell.operand && !isUnassignedOperand(cell.operand) && !isValidBitOperand(cell.operand, plcModel)) {
       const p = parseOperand(cell.operand, { plcModel });
       pushError(
         'E_INVALID_OPERAND',
@@ -121,7 +147,7 @@ function validateCellOperands(
     cell.kind === 'coil_difu' ||
     cell.kind === 'coil_difd'
   ) {
-    if (!cell.operand || !isValidBitOperand(cell.operand, plcModel)) {
+    if (cell.operand && !isUnassignedOperand(cell.operand) && !isValidBitOperand(cell.operand, plcModel)) {
       const p = parseOperand(cell.operand, { plcModel });
       pushError(
         'E_INVALID_OPERAND',
@@ -130,7 +156,7 @@ function validateCellOperands(
       );
       return;
     }
-    if (isReadOnlySystemDevice(cell.operand)) {
+    if (cell.operand && !isUnassignedOperand(cell.operand) && isReadOnlySystemDevice(cell.operand)) {
       pushError(
         'E_READONLY_DEVICE',
         'diag.readOnlyDevice',
@@ -141,15 +167,17 @@ function validateCellOperands(
   }
 
   if (cell.kind === 'tmr' || cell.kind === 'tmh' || cell.kind === 'tms') {
-    const p1 = parseOperand(cell.operand, { plcModel });
-    if (!p1.valid || p1.deviceType !== 'T') {
-      pushError(
-        'E_INVALID_TIMER',
-        'diag.invalidTimerOperand',
-        `${spec.mnemonic} operand 1 must be a Timer (T000..T3999), got "${cell.operand ?? ''}"`,
-      );
+    if (cell.operand && !isUnassignedOperand(cell.operand)) {
+      const p1 = parseOperand(cell.operand, { plcModel });
+      if (!p1.valid || p1.deviceType !== 'T') {
+        pushError(
+          'E_INVALID_TIMER',
+          'diag.invalidTimerOperand',
+          `${spec.mnemonic} operand 1 must be a Timer (T000..T3999), got "${cell.operand ?? ''}"`,
+        );
+      }
     }
-    if (!cell.operand2 || !isValidWordOrConstOperand(cell.operand2, plcModel)) {
+    if (cell.operand2 && !isUnassignedOperand(cell.operand2) && !isValidWordOrConstOperand(cell.operand2, plcModel)) {
       pushError(
         'E_INVALID_PRESET',
         'diag.invalidPreset',
@@ -160,15 +188,17 @@ function validateCellOperands(
   }
 
   if (cell.kind === 'cnt') {
-    const p1 = parseOperand(cell.operand, { plcModel });
-    if (!p1.valid || p1.deviceType !== 'C') {
-      pushError(
-        'E_INVALID_COUNTER',
-        'diag.invalidCounterOperand',
-        `C (Counter) operand 1 must be a Counter (C000..C3999), got "${cell.operand ?? ''}"`,
-      );
+    if (cell.operand && !isUnassignedOperand(cell.operand)) {
+      const p1 = parseOperand(cell.operand, { plcModel });
+      if (!p1.valid || p1.deviceType !== 'C') {
+        pushError(
+          'E_INVALID_COUNTER',
+          'diag.invalidCounterOperand',
+          `C (Counter) operand 1 must be a Counter (C000..C3999), got "${cell.operand ?? ''}"`,
+        );
+      }
     }
-    if (!cell.operand2 || !isValidWordOrConstOperand(cell.operand2, plcModel)) {
+    if (cell.operand2 && !isUnassignedOperand(cell.operand2) && !isValidWordOrConstOperand(cell.operand2, plcModel)) {
       pushError(
         'E_INVALID_PRESET',
         'diag.invalidPreset',
@@ -179,14 +209,14 @@ function validateCellOperands(
   }
 
   if (spec.category === 'compare_inline' || cell.kind === 'cmp') {
-    if (!cell.operand || !isValidWordOrConstOperand(cell.operand, plcModel)) {
+    if (cell.operand && !isUnassignedOperand(cell.operand) && !isValidWordOrConstOperand(cell.operand, plcModel)) {
       pushError(
         'E_INVALID_WORD',
         'diag.invalidCompareSrc1',
         `${spec.mnemonic} source 1 "${cell.operand ?? ''}" is invalid`,
       );
     }
-    if (!cell.operand2 || !isValidWordOrConstOperand(cell.operand2, plcModel)) {
+    if (cell.operand2 && !isUnassignedOperand(cell.operand2) && !isValidWordOrConstOperand(cell.operand2, plcModel)) {
       pushError(
         'E_INVALID_WORD',
         'diag.invalidCompareSrc2',
@@ -197,14 +227,14 @@ function validateCellOperands(
   }
 
   if (cell.kind === 'mov') {
-    if (!cell.operand || !isValidWordOrConstOperand(cell.operand, plcModel)) {
+    if (cell.operand && !isUnassignedOperand(cell.operand) && !isValidWordOrConstOperand(cell.operand, plcModel)) {
       pushError(
         'E_INVALID_WORD',
         'diag.invalidMovSrc',
         `MOV source "${cell.operand ?? ''}" is invalid`,
       );
     }
-    if (!cell.operand2 || !isValidWordDestination(cell.operand2, plcModel)) {
+    if (cell.operand2 && !isUnassignedOperand(cell.operand2) && !isValidWordDestination(cell.operand2, plcModel)) {
       pushError(
         'E_INVALID_DEST',
         'diag.invalidDestWord',
@@ -215,7 +245,7 @@ function validateCellOperands(
   }
 
   if (cell.kind === 'inc' || cell.kind === 'dec') {
-    if (!cell.operand || !isValidWordDestination(cell.operand, plcModel)) {
+    if (cell.operand && !isUnassignedOperand(cell.operand) && !isValidWordDestination(cell.operand, plcModel)) {
       pushError(
         'E_INVALID_DEST',
         'diag.invalidDestWord',
@@ -232,21 +262,21 @@ function validateCellOperands(
     cell.kind === 'mul' ||
     cell.kind === 'div'
   ) {
-    if (!cell.operand || !isValidWordOrConstOperand(cell.operand, plcModel)) {
+    if (cell.operand && !isUnassignedOperand(cell.operand) && !isValidWordOrConstOperand(cell.operand, plcModel)) {
       pushError(
         'E_INVALID_WORD',
         'diag.invalidMathSrc1',
         `${spec.mnemonic} operand 1 "${cell.operand ?? ''}" is invalid`,
       );
     }
-    if (!cell.operand2 || !isValidWordOrConstOperand(cell.operand2, plcModel)) {
+    if (cell.operand2 && !isUnassignedOperand(cell.operand2) && !isValidWordOrConstOperand(cell.operand2, plcModel)) {
       pushError(
         'E_INVALID_WORD',
         'diag.invalidMathSrc2',
         `${spec.mnemonic} operand 2 "${cell.operand2 ?? ''}" is invalid`,
       );
     }
-    if (!cell.operand3 || !isValidWordDestination(cell.operand3, plcModel)) {
+    if (cell.operand3 && !isUnassignedOperand(cell.operand3) && !isValidWordDestination(cell.operand3, plcModel)) {
       pushError(
         'E_INVALID_DEST',
         'diag.invalidDestWord',
@@ -265,7 +295,7 @@ function recordDeviceUsage(
   kind: CellKind,
   access: 'read' | 'write' | 'readwrite',
 ): void {
-  if (!rawOperand) return;
+  if (!rawOperand || isUnassignedOperand(rawOperand)) return;
   const parsed = parseOperand(rawOperand);
   if (!parsed.valid || parsed.kind !== 'device' || !parsed.deviceType) return;
   const addr = parsed.normalized;

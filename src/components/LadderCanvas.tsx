@@ -9,8 +9,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { getInstructionSpec, parseOperand } from '../core/devices.ts';
+import { getInstructionSpec, isUnassignedOperand, parseOperand } from '../core/devices.ts';
 import { RUNG_COLS } from '../core/ladderUtils.ts';
+import { getTutorialForLesson } from '../data/tutorials.ts';
 import { getTranslations } from '../i18n.ts';
 import { usePlcStore } from '../store/usePlcStore.ts';
 import { LadderCellSvg } from './LadderCellSvg.tsx';
@@ -18,6 +19,8 @@ import { LadderCellSvg } from './LadderCellSvg.tsx';
 export const LadderCanvas: React.FC = () => {
   const {
     program,
+    activeSampleId,
+    tutorialMode,
     mode,
     language,
     zeroSuppress,
@@ -42,6 +45,11 @@ export const LadderCanvas: React.FC = () => {
   const t = getTranslations(language);
   const isSim = mode === 'simulator' || mode === 'sim-edit';
   const canEdit = mode !== 'simulator';
+
+  const guideTarget =
+    canEdit && tutorialMode === 'practice'
+      ? getTutorialForLesson(activeSampleId).steps.find((s) => !s.verify(program))?.target
+      : undefined;
 
   const handleCellTap = (rungIndex: number, row: number, col: number) => {
     const cell = program.rungs[rungIndex]?.rows[row]?.[col];
@@ -260,9 +268,10 @@ export const LadderCanvas: React.FC = () => {
                               selection.col === colIdx;
                             const leftHot = Boolean(flow?.nodePower[rowIdx]?.[colIdx]);
                             const cellActive = Boolean(flow?.cellActive[rowIdx]?.[colIdx]);
-                            const opNorm = cell.operand
-                              ? parseOperand(cell.operand).normalized || cell.operand
-                              : undefined;
+                            const opNorm =
+                              cell.operand && !isUnassignedOperand(cell.operand)
+                                ? parseOperand(cell.operand).normalized || cell.operand
+                                : undefined;
                             const comment = opNorm ? program.comments[opNorm] : undefined;
                             const timerState = opNorm ? simSnapshot.timers[opNorm] : undefined;
                             const counterState = opNorm ? simSnapshot.counters[opNorm] : undefined;
@@ -273,6 +282,12 @@ export const LadderCanvas: React.FC = () => {
                             const vertOn = Boolean(rung.verticals[rowIdx]?.[colIdx]);
                             const vertHot = Boolean(flow?.verticalActive[rowIdx]?.[colIdx]);
                             const isOutputCol = colIdx === RUNG_COLS - 1;
+                            const isGuideTarget = Boolean(
+                              guideTarget &&
+                                guideTarget.rungIndex === rungIdx &&
+                                guideTarget.row === rowIdx &&
+                                guideTarget.col === colIdx,
+                            );
 
                             const cellDiag = rungDiags.find(
                               (d) => d.row === rowIdx && d.col === colIdx,
@@ -289,15 +304,24 @@ export const LadderCanvas: React.FC = () => {
                                       : getInstructionSpec(cell.kind)?.syntax ?? 'Empty Cell'
                                   }
                                   className={`relative h-[68px] w-full flex items-center justify-center border-r border-slate-100 last:border-r-0 transition cursor-pointer ${
-                                    isSel
-                                      ? 'bg-[#DBEAFE]/65 ring-2 ring-inset ring-[#0052CC] z-10'
-                                      : cellDiag?.severity === 'error'
-                                        ? 'bg-red-50/75'
-                                        : isOutputCol
-                                          ? 'bg-slate-50/40 hover:bg-blue-50/40'
-                                          : 'hover:bg-slate-50'
+                                    isSel && isGuideTarget
+                                      ? 'bg-amber-50/80 ring-2 ring-inset ring-[#0052CC] z-10'
+                                      : isSel
+                                        ? 'bg-[#DBEAFE]/65 ring-2 ring-inset ring-[#0052CC] z-10'
+                                        : isGuideTarget
+                                          ? 'bg-amber-50/75 ring-2 ring-inset ring-dashed ring-amber-500 animate-pulse z-10'
+                                          : cellDiag?.severity === 'error'
+                                            ? 'bg-red-50/75'
+                                            : isOutputCol
+                                              ? 'bg-slate-50/40 hover:bg-blue-50/40'
+                                              : 'hover:bg-slate-50'
                                   }`}
                                 >
+                                  {isGuideTarget && cell.kind === 'empty' && (
+                                    <span className="absolute top-1 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 font-sans text-[9px] font-bold whitespace-nowrap pointer-events-none shadow-2xs">
+                                      {language === 'th' ? 'ใส่ตรงนี้' : 'Here'}
+                                    </span>
+                                  )}
                                   <LadderCellSvg
                                     cell={cell}
                                     leftHot={leftHot}

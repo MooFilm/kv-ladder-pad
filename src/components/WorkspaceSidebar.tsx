@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BookOpen, Cpu, Grid, X } from 'lucide-react';
+import { BookOpen, Cpu, GraduationCap, Grid, Play, X } from 'lucide-react';
 import { INSTRUCTIONS_CATALOG } from '../core/devices.ts';
 import { SPECIAL_CM_REGISTERS, SPECIAL_RELAYS } from '../core/plcModels.ts';
 import type { InstructionSpec } from '../core/types.ts';
@@ -14,6 +14,7 @@ export const WorkspaceSidebar: React.FC = () => {
     setSidebarOpen,
     activeSampleId,
     loadSample,
+    startGuidedPractice,
     language,
     mode,
     startEntryCommand,
@@ -90,17 +91,12 @@ export const WorkspaceSidebar: React.FC = () => {
                 {SAMPLE_LESSONS.map((lesson) => {
                   const active = activeSampleId === lesson.id;
                   return (
-                    <button
+                    <div
                       key={lesson.id}
-                      type="button"
-                      onClick={() => {
-                        loadSample(lesson.id);
-                        if (window.innerWidth < 1024) setSidebarOpen(false);
-                      }}
-                      className={`w-full text-left p-2.5 rounded-xl border transition cursor-pointer ${
+                      className={`p-2.5 rounded-xl border transition ${
                         active
                           ? 'bg-[#00449E]/8 border-[#00449E] shadow-xs'
-                          : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50'
+                          : 'bg-white border-slate-200 hover:border-slate-300'
                       }`}
                     >
                       <div className="text-[10px] font-bold text-[#00449E]">
@@ -112,7 +108,31 @@ export const WorkspaceSidebar: React.FC = () => {
                       <p className="text-[11px] text-slate-600 mt-1 line-clamp-2 leading-relaxed">
                         {language === 'th' ? lesson.summaryTh : lesson.summaryEn}
                       </p>
-                    </button>
+                      <div className="flex items-center gap-1.5 mt-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            startGuidedPractice(lesson.id);
+                            if (window.innerWidth < 1024) setSidebarOpen(false);
+                          }}
+                          className="flex-1 h-8 px-2 rounded-lg bg-[#00449E] hover:bg-blue-800 text-white text-[11px] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <GraduationCap className="w-3.5 h-3.5" />
+                          <span>{language === 'th' ? 'ฝึกเขียนตาม' : 'Practice'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            loadSample(lesson.id);
+                            if (window.innerWidth < 1024) setSidebarOpen(false);
+                          }}
+                          className="flex-1 h-8 px-2 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-[11px] font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Play className="w-3 h-3 text-emerald-600" />
+                          <span>{language === 'th' ? 'โหลดเฉลย' : 'Load'}</span>
+                        </button>
+                      </div>
+                    </div>
                   );
                 })}
               </div>

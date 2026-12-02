@@ -3,7 +3,9 @@ import {
   getInstructionSpec,
   INSTRUCTION_MAP,
   isOutputCellKind,
+  isUnassignedOperand,
   parseOperand,
+  UNASSIGNED_OPERAND,
 } from './devices.ts';
 import {
   createEmptyRung,
@@ -432,6 +434,9 @@ function makeContactLeaf(opToken: string, args: string[], plcModel?: PlcModelId)
   const spec = INSTRUCTION_MAP[kind as Exclude<CellKind, 'empty'>];
   if (spec.arity === 1) {
     if (args.length < 1) return null;
+    if (isUnassignedOperand(args[0])) {
+      return { type: 'leaf', cell: { kind, operand: UNASSIGNED_OPERAND } };
+    }
     const p1 = parseOperand(args[0], { allowBareNumber: false, plcModel });
     return {
       type: 'leaf',
@@ -440,14 +445,24 @@ function makeContactLeaf(opToken: string, args: string[], plcModel?: PlcModelId)
   }
   if (spec.arity === 2) {
     if (args.length < 2) return null;
-    const p1 = parseOperand(args[0], { allowBareNumber: true, plcModel });
-    const p2 = parseOperand(args[1], { allowBareNumber: true, plcModel });
+    const op1 = isUnassignedOperand(args[0])
+      ? UNASSIGNED_OPERAND
+      : (() => {
+          const p1 = parseOperand(args[0], { allowBareNumber: true, plcModel });
+          return p1.valid ? p1.normalized : args[0].toUpperCase();
+        })();
+    const op2 = isUnassignedOperand(args[1])
+      ? UNASSIGNED_OPERAND
+      : (() => {
+          const p2 = parseOperand(args[1], { allowBareNumber: true, plcModel });
+          return p2.valid ? p2.normalized : args[1].toUpperCase();
+        })();
     return {
       type: 'leaf',
       cell: {
         kind,
-        operand: p1.valid ? p1.normalized : args[0].toUpperCase(),
-        operand2: p2.valid ? p2.normalized : args[1].toUpperCase(),
+        operand: op1,
+        operand2: op2,
       },
     };
   }

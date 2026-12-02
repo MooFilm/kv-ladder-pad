@@ -13,6 +13,12 @@ export const WORD_DEVICES = new Set<DeviceType>(['DM', 'EM', 'CM']);
 
 export const ALL_DEVICE_TYPES: DeviceType[] = ['R', 'MR', 'LR', 'CR', 'T', 'C', 'DM', 'EM', 'CM'];
 
+export const UNASSIGNED_OPERAND = '???';
+
+export function isUnassignedOperand(raw: string | undefined): boolean {
+  return (raw ?? '').trim() === UNASSIGNED_OPERAND;
+}
+
 export function isChannelBitDevice(type: DeviceType): boolean {
   return CHANNEL_BIT_DEVICES.has(type);
 }

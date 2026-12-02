@@ -1,5 +1,5 @@
 import React from 'react';
-import { getInstructionSpec, parseOperand } from '../core/devices.ts';
+import { getInstructionSpec, isUnassignedOperand, parseOperand } from '../core/devices.ts';
 import type { CounterState, LadderCell, TimerState } from '../core/types.ts';
 
 interface LadderCellSvgProps {
@@ -18,6 +18,7 @@ interface LadderCellSvgProps {
 
 function fmtOp(raw: string | undefined, zeroSuppress: boolean): string {
   if (!raw) return '';
+  if (isUnassignedOperand(raw)) return '???';
   const p = parseOperand(raw, { allowBareNumber: true, zeroSuppress });
   return p.valid ? p.normalized : raw;
 }
@@ -35,11 +36,16 @@ export const LadderCellSvg: React.FC<LadderCellSvgProps> = ({
   isForced,
   forcedValue,
 }) => {
-  const wireIdle = '#334155';
+  const hasUnassigned =
+    isUnassignedOperand(cell.operand) ||
+    isUnassignedOperand(cell.operand2) ||
+    isUnassignedOperand(cell.operand3);
+
+  const wireIdle = hasUnassigned ? '#e11d48' : '#334155';
   const wireHot = '#009944';
   const coilHot = '#d97706';
 
-  const leftColor = isSim && leftHot ? wireHot : wireIdle;
+  const leftColor = isSim && leftHot ? wireHot : '#334155';
   const activeColor = isSim && cellActive ? wireHot : wireIdle;
   const coilColor = isSim && cellActive ? coilHot : wireIdle;
 
@@ -243,19 +249,24 @@ export const LadderCellSvg: React.FC<LadderCellSvgProps> = ({
     <div className="w-full flex flex-col items-center justify-center relative py-0.5">
       {/* Top Address Badge */}
       <div className="h-4 flex items-center justify-center gap-1 max-w-full px-1">
-        {cell.kind !== 'hline' && (
-          <span
-            className={`font-plc text-[11px] font-bold truncate ${
-              isSim && (cellActive || timerState?.bit || counterState?.bit)
-                ? 'text-emerald-700'
-                : 'text-[#00449E]'
-            }`}
-          >
-            {spec?.category === 'math_data' || spec?.category === 'timer_counter'
-              ? op1 || spec.mnemonic
-              : op1 || `${prefix}${spec?.mnemonic ?? ''}`}
-          </span>
-        )}
+        {cell.kind !== 'hline' &&
+          (isUnassignedOperand(cell.operand) ? (
+            <span className="px-1.5 rounded bg-rose-100 border border-rose-400 text-rose-700 font-plc text-[10px] font-bold">
+              ???
+            </span>
+          ) : (
+            <span
+              className={`font-plc text-[11px] font-bold truncate ${
+                isSim && (cellActive || timerState?.bit || counterState?.bit)
+                  ? 'text-emerald-700'
+                  : 'text-[#00449E]'
+              }`}
+            >
+              {spec?.category === 'math_data' || spec?.category === 'timer_counter'
+                ? op1 || spec.mnemonic
+                : op1 || `${prefix}${spec?.mnemonic ?? ''}`}
+            </span>
+          ))}
         {isForced && (
           <span
             className={`px-1 rounded text-[9px] font-plc font-bold ${

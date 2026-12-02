@@ -115,4 +115,20 @@ END
     expect(parsed.rungs[0].rows.length).toBe(2);
     expect(parsed.rungs[0].verticals[0][2]).toBe(true);
   });
+
+  it('flags ??? placeholder operands cleanly with E_UNASSIGNED_OPERAND and round-trips Mnemonic', () => {
+    const il = `
+LD ???
+OUT ???
+`;
+    const parsed = mnemonicToLadder(il, 'KV-8000');
+    expect(parsed.ok).toBe(true);
+    expect(parsed.rungs[0].rows[0][0].operand).toBe('???');
+    expect(parsed.rungs[0].rows[0][OUTPUT_COL].operand).toBe('???');
+
+    const res = compileProgram(simpleProg(parsed.rungs));
+    expect(res.ok).toBe(false);
+    expect(res.diagnostics.filter((d) => d.code === 'E_UNASSIGNED_OPERAND')).toHaveLength(2);
+    expect(res.usage).toHaveLength(0);
+  });
 });

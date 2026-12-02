@@ -8,9 +8,11 @@ import {
   getInstructionSpec,
   INSTRUCTION_MAP,
   isOutputCellKind,
+  isUnassignedOperand,
   normalizeBitOperand,
   normalizeDevice,
   parseOperand,
+  UNASSIGNED_OPERAND,
 } from './devices.ts';
 
 export const RUNG_COLS = 10;
@@ -142,6 +144,40 @@ export function setCellInRung(
   return next;
 }
 
+export function createPlaceholderCell(kind: Exclude<CellKind, 'empty'>): LadderCell {
+  const spec = INSTRUCTION_MAP[kind];
+  if (!spec || spec.arity === 0) return { kind };
+  switch (kind) {
+    case 'tmr':
+      return { kind, operand: UNASSIGNED_OPERAND, operand2: '#50' };
+    case 'tmh':
+      return { kind, operand: UNASSIGNED_OPERAND, operand2: '#100' };
+    case 'tms':
+      return { kind, operand: UNASSIGNED_OPERAND, operand2: '#250' };
+    case 'cnt':
+      return { kind, operand: UNASSIGNED_OPERAND, operand2: '#5' };
+    case 'cmp_eq':
+    case 'cmp_ne':
+    case 'cmp_lt':
+    case 'cmp_le':
+    case 'cmp_gt':
+    case 'cmp_ge':
+    case 'cmp':
+      return { kind, operand: UNASSIGNED_OPERAND, operand2: '#0' };
+    case 'mov':
+      return { kind, operand: UNASSIGNED_OPERAND, operand2: 'DM0000' };
+    case 'fmov':
+      return { kind, operand: UNASSIGNED_OPERAND, operand2: 'DM0000', operand3: '#4' };
+    case 'add':
+    case 'sub':
+    case 'mul':
+    case 'div':
+      return { kind, operand: UNASSIGNED_OPERAND, operand2: '#1', operand3: 'DM0000' };
+    default:
+      return { kind, operand: UNASSIGNED_OPERAND };
+  }
+}
+
 export function formatCellInstruction(cell: LadderCell): string {
   if (cell.kind === 'empty') return '';
   if (cell.kind === 'hline') return 'HLINE';
@@ -190,6 +226,7 @@ function normalizeTimerCounterTarget(
 ): string | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim().toUpperCase();
+  if (isUnassignedOperand(trimmed)) return UNASSIGNED_OPERAND;
   if (/^\d+$/.test(trimmed)) {
     return normalizeBitOperand(`${prefix}${trimmed}`);
   }
@@ -200,11 +237,16 @@ function normalizeTimerCounterTarget(
 function normalizeValueToken(raw: string | undefined, plcModel?: PlcModelId): string | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim();
+  if (isUnassignedOperand(trimmed)) return UNASSIGNED_OPERAND;
   if (/^[+-]?\d+$/.test(trimmed)) {
     return `#${Number.parseInt(trimmed, 10)}`;
   }
   const parsed = parseOperand(trimmed, { allowBareNumber: true, plcModel });
   return parsed.valid ? parsed.normalized : trimmed.toUpperCase();
+}
+
+function normalizeDeviceOrPlaceholder(raw: string): string {
+  return isUnassignedOperand(raw) ? UNASSIGNED_OPERAND : normalizeDevice(raw);
 }
 
 /**
@@ -223,6 +265,9 @@ export function parseDirectInput(
   // Shorthand "/R000" or "!R000" -> NC contact
   if (trimmed.startsWith('/') || trimmed.startsWith('!')) {
     const rest = trimmed.slice(1).trim();
+    if (isUnassignedOperand(rest)) {
+      return { ok: true, cell: { kind: 'contact_nc', operand: UNASSIGNED_OPERAND } };
+    }
     const parsed = parseOperand(rest, { plcModel });
     if (!parsed.valid || parsed.kind !== 'device') {
       return { ok: false, error: parsed.errorReason ?? 'Invalid operand for NC contact' };
@@ -314,7 +359,7 @@ export function parseDirectInput(
       ok: true,
       cell: {
         kind,
-        operand: normalizeDevice(args[0]),
+        operand: normalizeDeviceOrPlaceholder(args[0]),
         oneShot: oneShot || undefined,
       },
     };
@@ -326,7 +371,7 @@ export function parseDirectInput(
       cell: {
         kind,
         operand: normalizeValueToken(args[0], plcModel),
-        operand2: normalizeDevice(args[1]),
+        operand2: normalizeDeviceOrPlaceholder(args[1]),
         oneShot: oneShot || undefined,
       },
     };
@@ -339,7 +384,7 @@ export function parseDirectInput(
       kind,
       operand: normalizeValueToken(args[0], plcModel),
       operand2: normalizeValueToken(args[1], plcModel),
-      operand3: normalizeDevice(args[2]),
+      operand3: normalizeDeviceOrPlaceholder(args[2]),
       oneShot: oneShot || undefined,
     },
   };

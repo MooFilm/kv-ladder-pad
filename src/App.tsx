@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { DeviceCommentsView } from './components/DeviceCommentsView.tsx';
+import { GuidedTutorialBar } from './components/GuidedTutorialBar.tsx';
 import { HelpModal } from './components/HelpModal.tsx';
 import { KvFunctionBar } from './components/KvFunctionBar.tsx';
 import { LadderCanvas } from './components/LadderCanvas.tsx';
@@ -161,6 +162,7 @@ export const App: React.FC = () => {
         <WorkspaceSidebar />
 
         <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
+          <GuidedTutorialBar />
           {activeView === 'ladder' && <KvFunctionBar />}
           {activeView === 'ladder' && <LadderCanvas />}
           {activeView === 'mnemonic' && <MnemonicEditor />}

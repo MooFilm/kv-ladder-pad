@@ -16,7 +16,9 @@ import {
   getInstructionSpec,
   isOutputCellKind,
   isReadOnlySystemDevice,
+  isUnassignedOperand,
   parseOperand,
+  UNASSIGNED_OPERAND,
 } from '../core/devices.ts';
 import { compileProgram } from '../core/compiler.ts';
 import {
@@ -24,6 +26,7 @@ import {
   cloneRung,
   createEmptyCell,
   createEmptyRung,
+  createPlaceholderCell,
   insertOrBranchAtCell,
   insertRowInRung,
   OUTPUT_COL,
@@ -36,6 +39,7 @@ import {
 import { ladderToMnemonic, mnemonicToLadder } from '../core/mnemonic.ts';
 import { PlcSimulator } from '../core/simulator.ts';
 import { cloneProgram, SAMPLE_LESSONS } from '../data/samples.ts';
+import { createPracticeBlankProgram, getTutorialForLesson } from '../data/tutorials.ts';
 
 export type WorkspaceView = 'ladder' | 'mnemonic' | 'comments' | 'usage';
 export type MonitorTab = 'keypad' | 'io' | 'watch' | 'batch' | 'chart' | 'output' | 'guide';
@@ -123,41 +127,6 @@ export interface CellSelection {
   col: number;
 }
 
-function defaultSecondaryOps(kind: Exclude<CellKind, 'empty'>): {
-  op2: string;
-  op3: string;
-} {
-  switch (kind) {
-    case 'tmr':
-      return { op2: '#50', op3: '' };
-    case 'tmh':
-      return { op2: '#100', op3: '' };
-    case 'tms':
-      return { op2: '#250', op3: '' };
-    case 'cnt':
-      return { op2: '#5', op3: '' };
-    case 'cmp_eq':
-    case 'cmp_ne':
-    case 'cmp_lt':
-    case 'cmp_le':
-    case 'cmp_gt':
-    case 'cmp_ge':
-    case 'cmp':
-      return { op2: '#0', op3: '' };
-    case 'mov':
-      return { op2: 'DM0000', op3: '' };
-    case 'fmov':
-      return { op2: 'DM0000', op3: '#4' };
-    case 'add':
-    case 'sub':
-    case 'mul':
-    case 'div':
-      return { op2: '#1', op3: 'DM0000' };
-    default:
-      return { op2: '', op3: '' };
-  }
-}
-
 function deriveEntryFromCell(
   program: LadderProgram,
   sel: CellSelection,
@@ -172,9 +141,9 @@ function deriveEntryFromCell(
   if (cell && cell.kind !== 'empty' && cell.kind !== 'hline') {
     return {
       entryKind: cell.kind,
-      entryOp1: cell.operand ?? '',
-      entryOp2: cell.operand2 ?? '',
-      entryOp3: cell.operand3 ?? '',
+      entryOp1: isUnassignedOperand(cell.operand) ? '' : cell.operand ?? '',
+      entryOp2: isUnassignedOperand(cell.operand2) ? '' : cell.operand2 ?? '',
+      entryOp3: isUnassignedOperand(cell.operand3) ? '' : cell.operand3 ?? '',
       entryOneShot: Boolean(cell.oneShot),
     };
   }
@@ -187,10 +156,13 @@ function deriveEntryFromCell(
   };
 }
 
+export type TutorialMode = 'banner' | 'practice' | 'hidden';
+
 interface PlcStoreState {
   program: LadderProgram;
   activeSampleId: string;
   mode: OperatingMode;
+  tutorialMode: TutorialMode;
   language: Language;
   zeroSuppress: boolean;
   selection: CellSelection;
@@ -252,6 +224,11 @@ interface PlcStoreState {
   entryClearSlot: () => void;
   commitEntry: () => boolean;
   toggleVerticalAtSelection: () => void;
+
+  // Guided Practice Tutorial Actions
+  startGuidedPractice: (lessonId?: string) => void;
+  setTutorialMode: (mode: TutorialMode) => void;
+  applyTutorialHint: (stepIndex: number) => void;
 
   // Program / Ladder editing
   setPlcModel: (model: PlcModelId) => void;
@@ -337,6 +314,7 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
   program: initial.program,
   activeSampleId: initial.activeSampleId,
   mode: 'edit',
+  tutorialMode: 'banner',
   language: initial.language,
   zeroSuppress: initial.zeroSuppress,
   selection: { rungIndex: 0, row: 0, col: 0 },
@@ -464,12 +442,14 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
     const spec = getInstructionSpec(kind);
     if (!spec) return;
 
+    const nextProgram = cloneProgram(st.program);
+    const rungIdx = st.selection.rungIndex;
+    const rung = nextProgram.rungs[rungIdx];
+    if (!rung) return;
+
     if (spec.arity === 0) {
       // Immediate placement for 0-operand wires/instructions (HLINE, MEP, MEF, INV, MC, MCR, END)
-      const nextProgram = cloneProgram(st.program);
-      const rung = nextProgram.rungs[st.selection.rungIndex];
-      if (!rung) return;
-      nextProgram.rungs[st.selection.rungIndex] = setCellInRung(
+      nextProgram.rungs[rungIdx] = setCellInRung(
         rung,
         st.selection.row,
         st.selection.col,
@@ -478,13 +458,13 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
 
       let nextSel = st.selection;
       if (isOutputCellKind(kind)) {
-        const nextRungIdx = st.selection.rungIndex + 1;
+        const nextRungIdx = rungIdx + 1;
         if (nextRungIdx < nextProgram.rungs.length) {
           nextSel = { rungIndex: nextRungIdx, row: 0, col: 0 };
         }
       } else {
         nextSel = {
-          rungIndex: st.selection.rungIndex,
+          rungIndex: rungIdx,
           row: st.selection.row,
           col: Math.min(st.selection.col + 1, OUTPUT_COL),
         };
@@ -505,13 +485,69 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
       return;
     }
 
-    const sec = defaultSecondaryOps(kind);
+    // Authentic KV STUDIO click-to-place: immediately drop symbol with ??? onto worksheet!
+    const placeholder = createPlaceholderCell(kind);
+    let targetSel: CellSelection;
+
+    if (options?.orBranch && !isOutputCellKind(kind)) {
+      const branched = insertOrBranchAtCell(
+        rung,
+        st.selection.row,
+        st.selection.col,
+        placeholder,
+      );
+      nextProgram.rungs[rungIdx] = branched.rung;
+      targetSel = {
+        rungIndex: rungIdx,
+        row: branched.targetRow,
+        col: branched.targetCol,
+      };
+    } else if (options?.orBranch && isOutputCellKind(kind)) {
+      const parallelOut = addParallelOutputAtRung(
+        rung,
+        st.selection.row,
+        placeholder,
+      );
+      nextProgram.rungs[rungIdx] = parallelOut.rung;
+      targetSel = {
+        rungIndex: rungIdx,
+        row: parallelOut.targetRow,
+        col: OUTPUT_COL,
+      };
+    } else if (isOutputCellKind(kind)) {
+      nextProgram.rungs[rungIdx] = setCellInRung(
+        rung,
+        st.selection.row,
+        OUTPUT_COL,
+        placeholder,
+      );
+      targetSel = {
+        rungIndex: rungIdx,
+        row: st.selection.row,
+        col: OUTPUT_COL,
+      };
+    } else {
+      nextProgram.rungs[rungIdx] = setCellInRung(
+        rung,
+        st.selection.row,
+        st.selection.col,
+        placeholder,
+      );
+      targetSel = {
+        rungIndex: rungIdx,
+        row: st.selection.row,
+        col: st.selection.col,
+      };
+    }
+
     set({
+      ...commitProgramMutation(st, nextProgram),
+      selection: targetSel,
       entryKind: kind,
-      entryOrBranch: Boolean(options?.orBranch),
+      entryOrBranch: false,
       entryOp1: '',
-      entryOp2: sec.op2,
-      entryOp3: sec.op3,
+      entryOp2: placeholder.operand2 ?? '',
+      entryOp3: placeholder.operand3 ?? '',
       entryOneShot: false,
       entryActiveSlot: 1,
       entryError: null,
@@ -620,36 +656,16 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
     const spec = getInstructionSpec(st.entryKind);
     if (!spec) return false;
 
-    if (spec.arity >= 1 && !st.entryOp1.trim()) {
-      set({
-        entryActiveSlot: 1,
-        entryError:
-          st.language === 'th' ? 'กรุณากรอกแอดเดรสช่องที่ 1' : 'Please enter Operand 1',
-      });
-      return false;
-    }
-    if (spec.arity >= 2 && !st.entryOp2.trim()) {
-      set({
-        entryActiveSlot: 2,
-        entryError:
-          st.language === 'th' ? 'กรุณากรอกค่าช่องที่ 2' : 'Please enter Operand 2',
-      });
-      return false;
-    }
-    if (spec.arity >= 3 && !st.entryOp3.trim()) {
-      set({
-        entryActiveSlot: 3,
-        entryError:
-          st.language === 'th' ? 'กรุณากรอกแอดเดรสช่องที่ 3' : 'Please enter Operand 3',
-      });
-      return false;
-    }
+    // Allow confirming with blank address -> falls back to UNASSIGNED_OPERAND ('???')
+    const rawOp1 = spec.arity >= 1 ? st.entryOp1.trim() || UNASSIGNED_OPERAND : '';
+    const rawOp2 = spec.arity >= 2 ? st.entryOp2.trim() || UNASSIGNED_OPERAND : '';
+    const rawOp3 = spec.arity >= 3 ? st.entryOp3.trim() || UNASSIGNED_OPERAND : '';
 
     const command = [
       `${st.entryOneShot && spec.supportsOneShot ? '@' : ''}${spec.mnemonic}`,
-      spec.arity >= 1 ? st.entryOp1.trim() : '',
-      spec.arity >= 2 ? st.entryOp2.trim() : '',
-      spec.arity >= 3 ? st.entryOp3.trim() : '',
+      rawOp1,
+      rawOp2,
+      rawOp3,
     ]
       .filter(Boolean)
       .join(' ');
@@ -661,7 +677,7 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
     }
 
     for (const op of [parsed.cell.operand, parsed.cell.operand2, parsed.cell.operand3]) {
-      if (!op) continue;
+      if (!op || isUnassignedOperand(op)) continue;
       const p = parseOperand(op, { allowBareNumber: true, plcModel: st.program.plcModel });
       if (!p.valid) {
         set({ entryError: p.errorReason ?? `Invalid address "${op}"` });
@@ -677,6 +693,7 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
         parsed.cell.kind === 'coil_res' ||
         parsed.cell.kind === 'coil_difu' ||
         parsed.cell.kind === 'coil_difd') &&
+      !isUnassignedOperand(parsed.cell.operand) &&
       isReadOnlySystemDevice(parsed.cell.operand)
     ) {
       set({
@@ -748,15 +765,12 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
       };
     }
 
+    const derived = deriveEntryFromCell(nextProgram, nextSel);
     set({
       ...commitProgramMutation(st, nextProgram),
       selection: nextSel,
-      entryKind: nextSel.col === OUTPUT_COL ? 'coil_out' : 'contact_no',
+      ...derived,
       entryOrBranch: false,
-      entryOp1: '',
-      entryOp2: '',
-      entryOp3: '',
-      entryOneShot: false,
       entryActiveSlot: 1,
       entryError: null,
       entryFunExpanded: false,
@@ -776,6 +790,76 @@ export const usePlcStore = create<PlcStoreState>((set, get) => ({
       st.selection.col,
     );
     set(commitProgramMutation(st, nextProgram));
+  },
+
+  startGuidedPractice: (lessonId) => {
+    const st = get();
+    const targetLessonId =
+      lessonId ??
+      (SAMPLE_LESSONS.some((s) => s.id === st.activeSampleId)
+        ? st.activeSampleId
+        : SAMPLE_LESSONS[0].id);
+    const blankProg = createPracticeBlankProgram(targetLessonId, st.program.plcModel);
+    simulator.setRunState('PROG');
+    simulator.resetMemory(false);
+    const compileResult = compileProgram(blankProg);
+    const simSnapshot = simulator.stepScan(blankProg, 0);
+    set({
+      program: blankProg,
+      activeSampleId: targetLessonId,
+      mode: 'edit',
+      activeView: 'ladder',
+      tutorialMode: 'practice',
+      selection: { rungIndex: 0, row: 0, col: 0 },
+      entryKind: 'contact_no',
+      entryOrBranch: false,
+      entryOp1: '',
+      entryOp2: '',
+      entryOp3: '',
+      entryOneShot: false,
+      entryActiveSlot: 1,
+      entryError: null,
+      entryFunExpanded: false,
+      bottomTab: 'keypad',
+      bottomOpen: true,
+      compileResult,
+      dirtySinceConvert: false,
+      simSnapshot,
+      chartHistory: [],
+      historyPast: [],
+      historyFuture: [],
+      mnemonicDraft: ladderToMnemonic(blankProg.rungs),
+      statusToast: null,
+    });
+    saveToStorage({ ...get(), program: blankProg, activeSampleId: targetLessonId });
+  },
+
+  setTutorialMode: (tutorialMode) => set({ tutorialMode }),
+
+  applyTutorialHint: (stepIndex) => {
+    const st = get();
+    if (st.mode === 'simulator') return;
+    const tutorial = getTutorialForLesson(st.activeSampleId);
+    const step = tutorial.steps[stepIndex];
+    if (!step) return;
+    const nextProgram = step.applyHint(st.program);
+    const nextStep = tutorial.steps[stepIndex + 1];
+    const nextSel = nextStep ? { ...nextStep.target } : { ...st.selection };
+    const safeRung = Math.max(0, Math.min(nextSel.rungIndex, nextProgram.rungs.length - 1));
+    const safeSel: CellSelection = {
+      rungIndex: safeRung,
+      row: Math.max(0, Math.min(nextSel.row, nextProgram.rungs[safeRung].rows.length - 1)),
+      col: Math.max(0, Math.min(nextSel.col, OUTPUT_COL)),
+    };
+    const derived = deriveEntryFromCell(nextProgram, safeSel);
+    set({
+      ...commitProgramMutation(st, nextProgram),
+      selection: safeSel,
+      ...derived,
+      entryOrBranch: false,
+      entryActiveSlot: 1,
+      entryError: null,
+    });
   },
 
   setPlcModel: (plcModel) => {
